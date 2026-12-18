@@ -1,0 +1,15 @@
+name: health-check
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import socket,urllib.request
+          print('IP:',urllib.request.urlopen('https://api.ipify.org',timeout=10).read().decode().strip())
+          for mx in ['gmail-smtp-in.l.google.com','outlook-com.olc.protection.outlook.com']:
+              try:
+                  s=socket.create_connection((mx,25),timeout=15); print(mx,'OK 25端口通')
+              except Exception as e: print(mx,'FAIL',str(e)[:60])
+          PY
