@@ -3,13 +3,33 @@ on: push
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - run: |
+      - name: Full health check
+        run: |
           python3 - <<'PY'
-          import socket,urllib.request
-          print('IP:',urllib.request.urlopen('https://api.ipify.org',timeout=10).read().decode().strip())
-          for mx in ['gmail-smtp-in.l.google.com','outlook-com.olc.protection.outlook.com']:
+          import socket, urllib.request, re
+          ip = urllib.request.urlopen('https://api.ipify.org', timeout=10).read().decode().strip()
+          print('runner_ip:', ip)
+          rev = '.'.join(reversed(ip.split('.')))
+          try:
+              bl = socket.gethostbyname(rev + '.zen.spamhaus.org')
+              print('spamhaus_zen:', bl)
+          except Exception:
+              print('spamhaus_zen: NOT LISTED')
+          def test(mx, domain):
               try:
-                  s=socket.create_connection((mx,25),timeout=15); print(mx,'OK 25端口通')
-              except Exception as e: print(mx,'FAIL',str(e)[:60])
+                  s = socket.create_connection((mx, 25), timeout=15)
+                  f = s.makefile('rb')
+                  print(mx, 'greet:', f.readline().decode(errors='ignore').strip()[:100])
+                  s.sendall(b'EHLO probe.example.com\r\n'); f.readline()
+                  s.sendall(b'MAIL FROM:<probe@example.com>\r\n')
+                  print(' MAIL:', f.readline().decode(errors='ignore').strip()[:100])
+                  s.sendall(('RCPT TO:<zz-not-exist-9x7y6z5w@%s>\r\n' % domain).encode())
+                  print(' RCPT:', f.readline().decode(errors='ignore').strip()[:150])
+                  s.close()
+              except Exception as e:
+                  print(mx, 'ERR', type(e).__name__, str(e)[:100])
+          test('gmail-smtp-in.l.google.com', 'gmail.com')
+          test('outlook-com.olc.protection.outlook.com', 'outlook.com')
           PY
