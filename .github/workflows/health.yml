@@ -28,14 +28,12 @@ jobs:
       - name: Install dnsutils
         run: sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils
 
-      - name: Health check (port 25 + DNSBL)
-        id: health
+      - name: Health check (informational only)
         run: |
           python3 - <<'PY' | tee health.md
           import socket, urllib.request, re
           import probe
-
-          print("# SMTP 探测出口自检\n")
+          print("# SMTP 出口自检（仅供参考，不阻断探测）\n")
           ip = 'unknown'
           for u in ('https://api.ipify.org','https://ifconfig.me/ip'):
               try:
@@ -50,42 +48,25 @@ jobs:
               print("spamhaus_zen:", bl)
           except Exception:
               print("spamhaus_zen: not listed")
-
-          verdicts = []
           for dom in ('gmail.com', 'outlook.com'):
               mxs = probe.mx_of(dom)
               print("MX", dom, mxs[:2])
               if not mxs:
                   print("RCPT", dom, ": DNS_FAIL")
-                  verdicts.append(False)
                   continue
               try:
                   s = probe.SMTP(mxs[0])
                   print("greet:", s.buf.split('\r\n')[0][:90])
                   s.cmd('EHLO %s' % probe.EHLO_NAME)
+                  s.cmd('MAIL FROM:<%s>' % probe.MAIL_FROM)
                   r = s.cmd('RCPT TO:<zz-not-exist-9x7y6z5w@%s>' % dom)
-                  line = r.split('\r\n')[0]
+                  print("RCPT", dom, ":", r.split('\r\n')[0][:130])
                   s.close()
-                  print("RCPT", dom, ":", line[:130])
-                  if re.search(r'550|5\.1\.1|user unknown|does not exist|no such user|recipient.*rejected', line, re.I):
-                      verdicts.append(True)
-                  else:
-                      verdicts.append(False)
               except Exception as e:
                   print("ERR", dom, type(e).__name__, str(e)[:100])
-                  verdicts.append(False)
-
-          print()
-          print("VERDICT: " + ("PASS" if any(verdicts) else "FAIL"))
           PY
-          if grep -q 'VERDICT: PASS' health.md; then echo "pass=true" >> "$GITHUB_OUTPUT"; else echo "pass=false" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Skip when blocked
-        if: steps.health.outputs.pass != 'true'
-        run: echo "出口被拦或 25 端口不通，跳过全量探测"
 
       - name: Run probe
-        if: steps.health.outputs.pass == 'true'
         run: |
           python3 probe.py --in emails.txt --out result.csv \
             --delay "${{ inputs.delay || '1.0' }}" \
@@ -101,7 +82,7 @@ jobs:
             echo "--- result counts ---"
             tail -n +2 result.csv | cut -d, -f2 | sort | uniq -c
           else
-            echo "no result.csv (skipped or failed)"
+            echo "no result.csv (probe failed)"
           fi
           if [ -f health.md ]; then cat health.md; fi
           echo "===== END SUMMARY ====="
